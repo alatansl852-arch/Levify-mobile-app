@@ -97,7 +97,7 @@ export default function LeaveBalanceScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="light-content" backgroundColor={PRIMARY} />
+      <StatusBar barStyle="light-content" />
       <ScrollView
         style={styles.container}
         refreshControl={

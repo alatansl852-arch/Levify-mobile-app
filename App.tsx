@@ -15,7 +15,7 @@ export default function App() {
       <SafeAreaProvider>
         <PaperProvider theme={lightTheme}>
           <AuthProvider>
-            <StatusBar barStyle="light-content" backgroundColor="#7C2D3A" />
+            <StatusBar barStyle="light-content" />
             <AppNavigator />
             <Toast />
           </AuthProvider>
