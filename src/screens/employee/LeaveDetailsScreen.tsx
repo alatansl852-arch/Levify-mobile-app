@@ -208,6 +208,9 @@ export default function LeaveDetailsScreen({ route, navigation }: any) {
           <InfoRow label="Date From"   value={new Date(application.date_from).toLocaleDateString('en-PH', { month: 'long', day: 'numeric', year: 'numeric' })} />
           <InfoRow label="Date To"     value={new Date(application.date_to).toLocaleDateString('en-PH', { month: 'long', day: 'numeric', year: 'numeric' })} />
           <InfoRow label="Days Count"  value={`${application.days_count} day(s)`} highlight />
+          {application.leave_details ? (
+            <InfoRow label="Specify" value={application.leave_details} />
+          ) : null}
           {application.reason ? (
             <InfoRow label="Reason" value={application.reason} />
           ) : null}

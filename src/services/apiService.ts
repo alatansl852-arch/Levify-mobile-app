@@ -35,6 +35,8 @@ export interface LeaveApplication {
   date_to: string;
   days_count: number;
   reason?: string;
+  // "Specify" text for Abroad / Sick Leave
+  leave_details?: string | null;
   status: string;
   approvals?: {
     hr:    { remarks?: string };
@@ -241,6 +243,7 @@ export const leaveRequestAPI = {
     leave_type: string;
     // 'within_ph' | 'abroad' — sent for every leave type (same as the web app).
     leave_location?: string;
+    leave_details?: string;
     date_from: string;
     date_to: string;
     days_count: number;
@@ -260,6 +263,7 @@ export const leaveRequestAPI = {
     if (payload.leave_location) {
       formData.append('leave_location', payload.leave_location);
     }
+    formData.append('leave_details', payload.leave_details || '');
     formData.append('date_from',   payload.date_from);
     formData.append('date_to',     payload.date_to);
     formData.append('days_count',  String(payload.days_count));

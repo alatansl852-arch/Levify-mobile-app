@@ -282,8 +282,11 @@ export default function ApplyLeaveScreen({ navigation }: any) {
   // has actually made a choice (the date rules depend on the type).
   const [leaveType, setLeaveType] = useState('');
   const [otherLeaveType, setOtherLeaveType] = useState('');
-  // Same values the web app sends ('within_ph' | 'abroad'). Only used for Vacation Leave.
+  // Same values the web app sends ('within_ph' | 'abroad'). Used for Vacation and Special Privilege Leave.
   const [leaveLocation, setLeaveLocation] = useState<'within_ph' | 'abroad'>('within_ph');
+  const [abroadDetails, setAbroadDetails] = useState('');
+  const [patientType, setPatientType] = useState<'' | 'In Hospital' | 'Out Patient'>('');
+  const [sickDetails, setSickDetails] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [reason, setReason] = useState('');
@@ -311,6 +314,8 @@ export default function ApplyLeaveScreen({ navigation }: any) {
   // The backend may label them 'faculty' or 'teaching'.
   const employeeTypeValue = (profileEmployeeType || (user as any)?.employeeType || '').toLowerCase();
   const isFaculty = employeeTypeValue === 'faculty' || employeeTypeValue === 'teaching';
+
+  const hasLocation = leaveType === 'Vacation Leave' || leaveType === 'Special Privilege Leave';
 
   // CSC date rule for the currently selected leave type.
   const dateRule = leaveType ? (leaveDateRules[leaveType] ?? defaultRule) : defaultRule;
@@ -357,6 +362,10 @@ export default function ApplyLeaveScreen({ navigation }: any) {
   useEffect(() => {
     setStartDate('');
     setEndDate('');
+    setLeaveLocation('within_ph');
+    setAbroadDetails('');
+    setPatientType('');
+    setSickDetails('');
   }, [leaveType]);
 
   // Load the leave balances (for the VL/SL monetization limits), the employee
@@ -526,6 +535,11 @@ export default function ApplyLeaveScreen({ navigation }: any) {
     if (!reason.trim()) { Toast.show({ type: 'error', text1: 'Missing Field', text2: 'Please enter reason for leave' }); return false; }
     if (leaveType === 'Other' && !otherLeaveType.trim()) { Toast.show({ type: 'error', text1: 'Missing Field', text2: 'Please specify the leave type' }); return false; }
 
+    if (hasLocation && leaveLocation === 'abroad' && !abroadDetails.trim()) {
+      Toast.show({ type: 'error', text1: 'Missing Field', text2: 'Please specify where abroad you will go' });
+      return false;
+    }
+
     // CSC advance-notice check (skip for leave types filed upon/after return)
     if (!dateRule.allowRetroactive && minStartDate && startDate < minStartDate) {
       Toast.show({
@@ -572,9 +586,18 @@ export default function ApplyLeaveScreen({ navigation }: any) {
     try {
       const finalLeaveType = leaveType === 'Other' ? otherLeaveType : leaveType;
 
+      // "Specify" text shown to the approvers
+      let leaveDetails = '';
+      if (hasLocation && leaveLocation === 'abroad') {
+        leaveDetails = abroadDetails.trim();
+      } else if (leaveType === 'Sick Leave') {
+        leaveDetails = [patientType, sickDetails.trim()].filter(Boolean).join(': ');
+      }
+
       const response = await leaveRequestAPI.applyLeave({
         leave_type: finalLeaveType,
         leave_location: leaveLocation,
+        leave_details: leaveDetails,
         date_from: startDate,
         date_to: endDate,
         days_count: numberOfDays,
@@ -595,6 +618,9 @@ export default function ApplyLeaveScreen({ navigation }: any) {
         Toast.show({ type: 'success', text1: 'Success!', text2: 'Leave application submitted' });
         setLeaveType('');
         setLeaveLocation('within_ph');
+        setAbroadDetails('');
+        setPatientType('');
+        setSickDetails('');
         setOtherLeaveType('');
         setStartDate('');
         setEndDate('');
@@ -738,8 +764,8 @@ export default function ApplyLeaveScreen({ navigation }: any) {
           </View>
         )}
 
-        {/* Leave Location — Vacation Leave only (same as the web app) */}
-        {leaveType === 'Vacation Leave' && (
+        {/* Leave Location — Vacation and Special Privilege Leave (same as the web app) */}
+        {hasLocation && (
           <View style={styles.field}>
             <Text style={styles.label}>Leave Location *</Text>
             <TouchableOpacity style={styles.radioRow} onPress={() => setLeaveLocation('within_ph')} disabled={loading}>
@@ -757,8 +783,46 @@ export default function ApplyLeaveScreen({ navigation }: any) {
               <View style={[styles.radio, leaveLocation === 'abroad' && styles.radioSelected]}>
                 {leaveLocation === 'abroad' && <View style={styles.radioDot} />}
               </View>
-              <Text style={styles.radioLabel}>Abroad</Text>
+              <Text style={styles.radioLabel}>Abroad (Specify)</Text>
             </TouchableOpacity>
+            {leaveLocation === 'abroad' && (
+              <RNTextInput
+                style={[styles.input, { marginTop: 8 }]}
+                placeholder="Specify country / place"
+                placeholderTextColor="#aaa"
+                value={abroadDetails}
+                onChangeText={setAbroadDetails}
+                editable={!loading}
+              />
+            )}
+          </View>
+        )}
+
+        {/* Sick Leave details */}
+        {leaveType === 'Sick Leave' && (
+          <View style={styles.field}>
+            <Text style={styles.label}>Details of Sick Leave</Text>
+            {(['In Hospital', 'Out Patient'] as const).map((option) => (
+              <TouchableOpacity
+                key={option}
+                style={styles.radioRow}
+                onPress={() => setPatientType(patientType === option ? '' : option)}
+                disabled={loading}
+              >
+                <View style={[styles.radio, patientType === option && styles.radioSelected]}>
+                  {patientType === option && <View style={styles.radioDot} />}
+                </View>
+                <Text style={styles.radioLabel}>{option}</Text>
+              </TouchableOpacity>
+            ))}
+            <RNTextInput
+              style={[styles.input, { marginTop: 8 }]}
+              placeholder="Specify hospital/clinic and illness"
+              placeholderTextColor="#aaa"
+              value={sickDetails}
+              onChangeText={setSickDetails}
+              editable={!loading}
+            />
           </View>
         )}
 
@@ -987,7 +1051,7 @@ export default function ApplyLeaveScreen({ navigation }: any) {
 
       {/* Info Card */}
       <View style={styles.infoCard}>
-        <Text style={styles.infoText}>• Leave applications are subject to approval</Text>
+        <Text style={styles.infoText}>• Approval flow: HR → OVCAA → OVCAF</Text>
         <Text style={styles.infoText}>• Check your leave balance before applying</Text>
         <Text style={styles.infoText}>• Days are automatically calculated from date range</Text>
         <Text style={styles.infoText}>• You will receive notifications on approval status</Text>
