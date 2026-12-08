@@ -35,7 +35,6 @@ export interface LeaveApplication {
   date_to: string;
   days_count: number;
   reason?: string;
-  // "Specify" text for Abroad / Sick Leave
   leave_details?: string | null;
   status: string;
   approvals?: {
@@ -45,7 +44,6 @@ export interface LeaveApplication {
   };
   created_at: string;
   updated_at: string;
-  // Raw attachment rows, if the backend includes them in the leave details response.
   attachments?: any[];
 }
 
@@ -77,8 +75,8 @@ export interface LeaveStatistics {
   total: number;
   total_days_used: number;
   total_leave_availed: number;
-  total_used?: number;       // ✅ added — regular (non-monetized) leave days used
-  total_monetized?: number;  // ✅ added — leave days cashed out via monetization
+  total_used?: number;
+  total_monetized?: number;
 }
 
 export interface UserProfile {
@@ -88,12 +86,11 @@ export interface UserProfile {
   email: string;
   department: string;
   position: string;
+  sex?: 'male' | 'female' | null;
   employee_type: string;
   employment_type: string;
   role: string;
   salary_grade: string;
-  // Highest salary received (the 'S' in the monetization formula).
-  // Optional — only present if the backend profile endpoint returns it.
   monthly_salary?: number | string | null;
   total_leave_credits: number;
   total_leave_availed: number;
@@ -106,6 +103,18 @@ export interface UserProfile {
   };
 }
 
+// What this employee may file (sex, temporary status, monetization window).
+export interface LeaveEligibility {
+  sex: 'male' | 'female' | null;
+  employee_type: string | null;
+  employment_type: string | null;
+  is_faculty: boolean;
+  monthly_salary: number | null;
+  blocked_types: string[];          // internal keys, e.g. 'maternity', 'other'
+  approval_chain: string[];         // e.g. ['hr', 'ovcaa', 'ovcaf']
+  monetization: { open: boolean; months: number[]; message: string | null };
+}
+
 // ── ATTACHMENTS ────────────────────────────────────────────────────────────────
 export interface AttachmentFile {
   id: number | string;
@@ -115,15 +124,12 @@ export interface AttachmentFile {
   type: string;
 }
 
-/** Full URL of an uploaded file (the backend serves /uploads/... as static files). */
 export const getFileUrl = (filePath: string): string => {
   if (/^https?:\/\//i.test(filePath)) return filePath;
   const normalized = (filePath || '').replace(/\\/g, '/');
   return `${BASE_URL}/${normalized.replace(/^\//, '')}`;
 };
 
-// The web and mobile endpoints don't name attachment fields the same way, so
-// accept both (file_name / name, file_path / path / url, ...).
 const normalizeAttachment = (raw: any): AttachmentFile | null => {
   if (!raw) return null;
   const path = raw.file_path ?? raw.path ?? raw.url ?? '';
@@ -146,11 +152,7 @@ export const authAPI = {
       body: JSON.stringify({ email, password }),
     });
     const data = await handleResponse(res);
-
-    if (data.token) {
-      await AsyncStorage.setItem('userToken', data.token);
-    }
-
+    if (data.token) await AsyncStorage.setItem('userToken', data.token);
     return data;
   },
 
@@ -164,9 +166,7 @@ export const authAPI = {
   },
 
   verify: async () => {
-    const res = await fetch(`${BASE_URL}/api/mobile/verify`, {
-      headers: await authHeaders(),
-    });
+    const res = await fetch(`${BASE_URL}/api/mobile/verify`, { headers: await authHeaders() });
     return handleResponse(res);
   },
 };
@@ -174,21 +174,14 @@ export const authAPI = {
 // ── PROFILE API ────────────────────────────────────────────────────────────────
 export const profileAPI = {
   getProfile: async (): Promise<{ success: boolean; profile: UserProfile }> => {
-    const res = await fetch(`${BASE_URL}/api/mobile/profile`, {
-      headers: await authHeaders(),
-    });
+    const res = await fetch(`${BASE_URL}/api/mobile/profile`, { headers: await authHeaders() });
     return handleResponse(res);
   },
 
-  // Highest salary received, used for the monetization estimate. Same endpoint
-  // the web Apply Leave page uses. Returns null (never throws) if it can't be
-  // loaded, so the form still works and just shows "no estimate".
   getMonthlySalary: async (employeeId?: string): Promise<number | null> => {
     if (!employeeId) return null;
     try {
-      const res = await fetch(`${BASE_URL}/api/leave/salary/${employeeId}`, {
-        headers: await authHeaders(),
-      });
+      const res = await fetch(`${BASE_URL}/api/leave/salary/${employeeId}`, { headers: await authHeaders() });
       const data = await res.json();
       if (res.ok && data?.success && data.monthly_salary) {
         const n = Number(data.monthly_salary);
@@ -199,36 +192,39 @@ export const profileAPI = {
     }
     return null;
   },
+
+  // Never throws — returns null if it can't be loaded (the form still works).
+  getEligibility: async (): Promise<LeaveEligibility | null> => {
+    try {
+      const res = await fetch(`${BASE_URL}/api/mobile/eligibility`, { headers: await authHeaders() });
+      const data = await res.json();
+      if (res.ok && data?.success) return data.eligibility as LeaveEligibility;
+    } catch (error) {
+      console.log('Could not load eligibility:', error);
+    }
+    return null;
+  },
 };
 
 // ── LEAVE REQUEST API ──────────────────────────────────────────────────────────
 export const leaveRequestAPI = {
   getMyApplications: async (): Promise<LeaveApplication[]> => {
-    const res = await fetch(`${BASE_URL}/api/mobile/my-leaves`, {
-      headers: await authHeaders(),
-    });
+    const res = await fetch(`${BASE_URL}/api/mobile/my-leaves`, { headers: await authHeaders() });
     const data = await handleResponse(res);
     return data.leaves || [];
   },
 
   getLeaveById: async (id: number) => {
-    const res = await fetch(`${BASE_URL}/api/mobile/leave/${id}`, {
-      headers: await authHeaders(),
-    });
+    const res = await fetch(`${BASE_URL}/api/mobile/leave/${id}`, { headers: await authHeaders() });
     return handleResponse(res);
   },
 
-  // Attachments of one application. Uses the rows already included in the
-  // leave details response when there are any; otherwise falls back to the
-  // same endpoint the web HR page uses. Never throws — returns [] on failure.
   getAttachments: async (id: number, inline?: any[]): Promise<AttachmentFile[]> => {
     if (Array.isArray(inline) && inline.length > 0) {
       return inline.map(normalizeAttachment).filter(Boolean) as AttachmentFile[];
     }
     try {
-      const res = await fetch(`${BASE_URL}/api/leave/details/${id}`, {
-        headers: await authHeaders(),
-      });
+      const res = await fetch(`${BASE_URL}/api/leave/details/${id}`, { headers: await authHeaders() });
       const data = await res.json();
       if (res.ok && data?.success && Array.isArray(data.attachments)) {
         return data.attachments.map(normalizeAttachment).filter(Boolean) as AttachmentFile[];
@@ -241,7 +237,7 @@ export const leaveRequestAPI = {
 
   applyLeave: async (payload: {
     leave_type: string;
-    // 'within_ph' | 'abroad' — sent for every leave type (same as the web app).
+    leave_type_key?: string;
     leave_location?: string;
     leave_details?: string;
     date_from: string;
@@ -249,9 +245,7 @@ export const leaveRequestAPI = {
     days_count: number;
     reason?: string;
     monetize_credits?: boolean;
-    // Total days to monetize (VL + SL). Kept for backward compatibility.
     monetize_days?: number;
-    // VL and SL days to monetize are sent separately (MSU splits them).
     monetization_vl_days?: number;
     monetization_sl_days?: number;
     commutation_requested?: boolean;
@@ -259,15 +253,14 @@ export const leaveRequestAPI = {
   }) => {
     const token = await getToken();
     const formData = new FormData();
-    formData.append('leave_type',  payload.leave_type);
-    if (payload.leave_location) {
-      formData.append('leave_location', payload.leave_location);
-    }
+    formData.append('leave_type', payload.leave_type);
+    if (payload.leave_type_key) formData.append('leave_type_key', payload.leave_type_key);
+    if (payload.leave_location) formData.append('leave_location', payload.leave_location);
     formData.append('leave_details', payload.leave_details || '');
-    formData.append('date_from',   payload.date_from);
-    formData.append('date_to',     payload.date_to);
-    formData.append('days_count',  String(payload.days_count));
-    formData.append('reason',      payload.reason || '');
+    formData.append('date_from', payload.date_from);
+    formData.append('date_to', payload.date_to);
+    formData.append('days_count', String(payload.days_count));
+    formData.append('reason', payload.reason || '');
     formData.append('monetize_credits', String(payload.monetize_credits ?? false));
     formData.append('monetize_days', String(payload.monetize_days ?? 0));
     formData.append('monetization_vl_days', String(payload.monetization_vl_days ?? 0));
@@ -275,27 +268,18 @@ export const leaveRequestAPI = {
     formData.append('commutation_requested', String(payload.commutation_requested ?? false));
 
     if (payload.attachments) {
-      payload.attachments.forEach(file => {
-        // RN FormData file objects need { uri, name, type } shape
-        formData.append('attachments', {
-          uri: file.uri,
-          name: file.name,
-          type: file.type,
-        } as any);
+      payload.attachments.forEach((file) => {
+        formData.append('attachments', { uri: file.uri, name: file.name, type: file.type } as any);
       });
     }
 
-    // NOTE: On newer Expo SDKs (53+) the global fetch() rejects React Native's
-    // { uri, name, type } FormData file parts ("Unsupported FormDataPart
-    // implementation"). XMLHttpRequest still supports them, so the multipart
-    // upload goes through XHR. It resolves/rejects exactly like handleResponse().
+    // Expo SDK 53+ fetch() rejects RN { uri, name, type } FormData parts, so use XHR.
     return new Promise<any>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', `${BASE_URL}/api/mobile/apply`);
       if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
       xhr.setRequestHeader('Accept', 'application/json');
-      // Do NOT set 'Content-Type' manually — XHR sets the multipart boundary itself.
-      xhr.timeout = 90000; // generous: Render's free tier can take a while to wake up
+      xhr.timeout = 90000;
       xhr.onload = () => {
         let data: any = null;
         try {
@@ -304,11 +288,8 @@ export const leaveRequestAPI = {
           reject(new Error(`HTTP ${xhr.status}`));
           return;
         }
-        if (xhr.status >= 200 && xhr.status < 300) {
-          resolve(data);
-        } else {
-          reject(new Error(data?.message || `HTTP ${xhr.status}`));
-        }
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(new Error(data?.message || `HTTP ${xhr.status}`));
       };
       xhr.onerror = () => reject(new Error('Network request failed. Please check your connection.'));
       xhr.ontimeout = () => reject(new Error('The request timed out. Please try again.'));
@@ -317,17 +298,12 @@ export const leaveRequestAPI = {
   },
 
   cancelLeave: async (id: number) => {
-    const res = await fetch(`${BASE_URL}/api/mobile/cancel/${id}`, {
-      method: 'PUT',
-      headers: await authHeaders(),
-    });
+    const res = await fetch(`${BASE_URL}/api/mobile/cancel/${id}`, { method: 'PUT', headers: await authHeaders() });
     return handleResponse(res);
   },
 
   getStatistics: async (): Promise<LeaveStatistics> => {
-    const res = await fetch(`${BASE_URL}/api/mobile/statistics`, {
-      headers: await authHeaders(),
-    });
+    const res = await fetch(`${BASE_URL}/api/mobile/statistics`, { headers: await authHeaders() });
     const data = await handleResponse(res);
     return data.statistics;
   },
@@ -335,30 +311,18 @@ export const leaveRequestAPI = {
 
 // ── NOTIFICATION API ───────────────────────────────────────────────────────────
 export const notificationAPI = {
-  getAll: async (): Promise<{
-    success: boolean;
-    notifications: Notification[];
-    unread_count: number;
-  }> => {
-    const res = await fetch(`${BASE_URL}/api/mobile/notifications`, {
-      headers: await authHeaders(),
-    });
+  getAll: async (): Promise<{ success: boolean; notifications: Notification[]; unread_count: number }> => {
+    const res = await fetch(`${BASE_URL}/api/mobile/notifications`, { headers: await authHeaders() });
     return handleResponse(res);
   },
 
   markRead: async (id: number): Promise<{ success: boolean }> => {
-    const res = await fetch(`${BASE_URL}/api/mobile/notifications/${id}/read`, {
-      method: 'PUT',
-      headers: await authHeaders(),
-    });
+    const res = await fetch(`${BASE_URL}/api/mobile/notifications/${id}/read`, { method: 'PUT', headers: await authHeaders() });
     return handleResponse(res);
   },
 
   markAllRead: async (): Promise<{ success: boolean }> => {
-    const res = await fetch(`${BASE_URL}/api/mobile/notifications/read-all`, {
-      method: 'PUT',
-      headers: await authHeaders(),
-    });
+    const res = await fetch(`${BASE_URL}/api/mobile/notifications/read-all`, { method: 'PUT', headers: await authHeaders() });
     return handleResponse(res);
   },
 };
