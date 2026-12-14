@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, StyleSheet, ScrollView, TouchableOpacity,
-  Modal, FlatList, TextInput as RNTextInput, Image,
+  Modal, FlatList, TextInput as RNTextInput, Image, Keyboard,
 } from 'react-native';
 import { Text, ActivityIndicator } from 'react-native-paper';
 import { Feather } from '@expo/vector-icons';
@@ -153,6 +153,16 @@ const formatPeso = (amount: number): string => {
   return `₱${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${decimals}`;
 };
 
+/** One label/value line inside the confirmation modal. */
+function ReviewRow({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.reviewRow}>
+      <Text style={styles.reviewLabel}>{label}</Text>
+      <Text style={styles.reviewValue}>{value}</Text>
+    </View>
+  );
+}
+
 export default function ApplyLeaveScreen({ navigation }: any) {
   const { user } = useAuth();
 
@@ -181,6 +191,10 @@ export default function ApplyLeaveScreen({ navigation }: any) {
   const [compressing, setCompressing] = useState(false);
   const [pickerTarget, setPickerTarget] = useState<'start' | 'end' | null>(null);
 
+  // Double confirmation
+  const [confirmVisible, setConfirmVisible] = useState(false);
+  const [hasConfirmed, setHasConfirmed] = useState(false);
+
   const employeeTypeValue = (eligibility?.employee_type || profileEmployeeType || (user as any)?.employeeType || '').toLowerCase();
   const isFaculty = eligibility ? eligibility.is_faculty : (employeeTypeValue === 'faculty' || employeeTypeValue === 'teaching');
   const blockedKeys = eligibility?.blocked_types ?? [];
@@ -190,6 +204,12 @@ export default function ApplyLeaveScreen({ navigation }: any) {
   const guide = leaveType ? LEAVE_GUIDE[leaveType] : undefined;
   const requiredUploads = guide?.requiredUploads ?? [];
   const dateRule = leaveType ? (leaveDateRules[leaveType] ?? defaultRule) : defaultRule;
+
+  let leaveDetails = '';
+  if (hasLocation && leaveLocation === 'abroad') leaveDetails = abroadDetails.trim();
+  else if (leaveType === 'Sick Leave') leaveDetails = [patientType, sickDetails.trim()].filter(Boolean).join(': ');
+
+  const finalLeaveType = leaveType === 'Other' ? otherLeaveType.trim() : leaveType;
 
   const todayStr = toDateString(new Date());
   const minStartDate = dateRule.allowRetroactive
@@ -391,15 +411,19 @@ export default function ApplyLeaveScreen({ navigation }: any) {
     return true;
   };
 
-  const handleSubmit = async () => {
+  // Step 1: validate the form, then open the confirmation modal. Nothing is sent yet.
+  const handleSubmit = () => {
+    Keyboard.dismiss();
     if (!validateForm()) return;
+    setHasConfirmed(false);
+    setConfirmVisible(true);
+  };
+
+  // Step 2: the user ticked the box and pressed the final button.
+  const submitApplication = async () => {
+    if (!hasConfirmed || loading) return;
     setLoading(true);
     try {
-      const finalLeaveType = leaveType === 'Other' ? otherLeaveType : leaveType;
-      let leaveDetails = '';
-      if (hasLocation && leaveLocation === 'abroad') leaveDetails = abroadDetails.trim();
-      else if (leaveType === 'Sick Leave') leaveDetails = [patientType, sickDetails.trim()].filter(Boolean).join(': ');
-
       const response = await leaveRequestAPI.applyLeave({
         leave_type: finalLeaveType,
         leave_type_key: LEAVE_GUIDE[leaveType]?.key,
@@ -417,6 +441,9 @@ export default function ApplyLeaveScreen({ navigation }: any) {
         attachments: attachments.map((file) => ({ uri: file.uri, name: file.name, type: file.mimeType })),
       });
 
+      // Close the modal first so the toast is not hidden behind it.
+      setConfirmVisible(false);
+
       if (response.success) {
         Toast.show({ type: 'success', text1: 'Submitted', text2: 'Leave application submitted' });
         setLeaveType('');
@@ -431,10 +458,15 @@ export default function ApplyLeaveScreen({ navigation }: any) {
         Toast.show({ type: 'error', text1: 'Submission Failed', text2: response.message || 'Please try again' });
       }
     } catch (error: any) {
+      setConfirmVisible(false);
       Toast.show({ type: 'error', text1: 'Error', text2: error.message || 'Failed to submit application' });
     } finally {
       setLoading(false);
     }
+  };
+
+  const closeConfirm = () => {
+    if (!loading) setConfirmVisible(false);
   };
 
   const minEndDate = startDate || minStartDate;
@@ -577,6 +609,82 @@ export default function ApplyLeaveScreen({ navigation }: any) {
             />
           </TouchableOpacity>
         </TouchableOpacity>
+      </Modal>
+
+      {/* Double confirmation */}
+      <Modal visible={confirmVisible} transparent animationType="fade" onRequestClose={closeConfirm}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { maxHeight: '88%' }]}>
+            <View style={styles.modalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modalTitle}>Confirm your leave application</Text>
+                <Text style={styles.guideSub}>Please check every detail. Nothing is sent until you press the final button.</Text>
+              </View>
+              <TouchableOpacity onPress={closeConfirm} disabled={loading} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <Feather name="x" size={20} color="#666" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.confirmScroll} contentContainerStyle={styles.confirmContent}>
+              <ReviewRow label="Leave type" value={finalLeaveType} />
+              <ReviewRow label="From" value={prettyDate(startDate)} />
+              <ReviewRow label="To" value={prettyDate(endDate)} />
+              <ReviewRow label="Working days" value={String(numberOfDays)} />
+              {hasLocation && (
+                <ReviewRow label="Location" value={leaveLocation === 'abroad' ? `Abroad: ${abroadDetails.trim()}` : 'Within Philippines'} />
+              )}
+              {leaveType === 'Sick Leave' && <ReviewRow label="Details" value={leaveDetails || 'Not specified'} />}
+              <ReviewRow label="Reason" value={reason.trim()} />
+              {monetizeCredits && (
+                <>
+                  <ReviewRow label="Monetization" value={`VL ${vlDays} + SL ${slDays} = ${totalMonetizationDays} day(s)`} />
+                  <ReviewRow label="Est. amount" value={hasSalaryData ? formatPeso(estimatedAmount) : 'To be computed by HR'} />
+                </>
+              )}
+              <ReviewRow label="Reviewers" value={approvalFlowText} />
+
+              <Text style={[styles.reviewLabel, { marginTop: 12 }]}>Attachments ({attachments.length})</Text>
+              {attachments.length > 0 ? (
+                <View style={styles.previewGrid}>
+                  {attachments.map((file, i) => (
+                    <View key={i} style={styles.previewItem}>
+                      <Image source={{ uri: file.uri }} style={styles.previewImage} resizeMode="cover" />
+                      <Text style={styles.previewName} numberOfLines={1}>{requiredUploads[i] || file.name}</Text>
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <Text style={styles.helperText}>None</Text>
+              )}
+
+              <TouchableOpacity
+                style={styles.confirmCheckBox}
+                onPress={() => setHasConfirmed(!hasConfirmed)}
+                disabled={loading}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: hasConfirmed }}
+              >
+                <View style={[styles.checkbox, hasConfirmed && styles.checkboxChecked]}>
+                  {hasConfirmed && <Feather name="check" size={12} color="#fff" />}
+                </View>
+                <Text style={styles.checkLabel}>I have reviewed the details above and confirm that they are true and correct.</Text>
+              </TouchableOpacity>
+            </ScrollView>
+
+            <View style={styles.confirmFooter}>
+              <TouchableOpacity style={styles.backBtn} onPress={closeConfirm} disabled={loading}>
+                <Text style={styles.backBtnText}>Go back and edit</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.confirmBtn, (!hasConfirmed || loading) && { opacity: 0.5 }]}
+                onPress={submitApplication}
+                disabled={!hasConfirmed || loading}
+              >
+                {loading ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.confirmBtnText}>Yes, submit</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
       </Modal>
 
       {/* Guide button */}
@@ -831,8 +939,8 @@ export default function ApplyLeaveScreen({ navigation }: any) {
           )}
         </View>
 
-        <TouchableOpacity style={[styles.submitBtn, loading && { opacity: 0.7 }]} onPress={handleSubmit} disabled={loading}>
-          {loading ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.submitText}>Submit Application</Text>}
+        <TouchableOpacity style={[styles.submitBtn, (loading || compressing) && { opacity: 0.7 }]} onPress={handleSubmit} disabled={loading || compressing}>
+          <Text style={styles.submitText}>Review and Submit</Text>
         </TouchableOpacity>
       </View>
 
@@ -939,4 +1047,16 @@ const styles = StyleSheet.create({
   submitText: { color: '#fff', fontWeight: '700', fontSize: 16 },
   infoCard: { backgroundColor: '#F9FAFB', borderRadius: 14, margin: 16, marginTop: 0, padding: 16, borderWidth: 1, borderColor: BORDER },
   infoText: { fontSize: 12, color: '#6B7280', marginBottom: 5 },
+
+  confirmScroll: { flexShrink: 1 },
+  confirmContent: { padding: 16 },
+  reviewRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 6 },
+  reviewLabel: { fontSize: 13, color: '#6B7280' },
+  reviewValue: { flex: 1, fontSize: 13, color: '#1a1a1a', fontWeight: '600', textAlign: 'right' },
+  confirmCheckBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F3F4F6', borderRadius: 10, padding: 12, marginTop: 14 },
+  confirmFooter: { flexDirection: 'row', gap: 10, padding: 16, borderTopWidth: 1, borderTopColor: BORDER },
+  backBtn: { flex: 1, borderWidth: 1.5, borderColor: BORDER, borderRadius: 12, paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
+  backBtnText: { color: '#374151', fontWeight: '600', fontSize: 14 },
+  confirmBtn: { flex: 1, backgroundColor: PRIMARY, borderRadius: 12, paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
+  confirmBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
 });
